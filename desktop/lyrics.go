@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/waygu-music-plugin/sdk/pluginapi"
 )
 
@@ -12,6 +13,8 @@ import (
 // child. Its methods and callbacks run on the window's application thread.
 type LyricsWindow struct {
 	native                      *mygo.Window
+	view                        *ui.Signal[pluginapi.DesktopLyricsState]
+	visible                     *ui.Signal[bool]
 	prefs                       pluginapi.DesktopLyricsPreferences
 	pointerInside, ignoresMouse bool
 	nativeHover                 bool
@@ -32,8 +35,8 @@ func (w *LyricsWindow) SetPreferences(prefs pluginapi.DesktopLyricsPreferences) 
 	if runtime.GOOS == "linux" && lockChanged && w.native != nil {
 		w.updateInput()
 		w.trackPointer()
-		w.Invalidate()
 	}
+	w.publish()
 }
 
 func (w *LyricsWindow) IsOpen() bool { return w.native != nil }
@@ -72,11 +75,17 @@ func (w *LyricsWindow) Open(options mygo.WindowOptions, quitting func() bool) {
 			w.Hide()
 		}
 	})
+	win.OnShow(func() {
+		if w.native == win {
+			w.publishVisibility()
+		}
+	})
 	win.OnHide(func() {
 		if w.native != win {
 			return
 		}
-		w.pointerInside = false
+		w.publishVisibility()
+		w.setPointerInside(false)
 		w.savePosition()
 		stopDesktopLyricsTimer(&w.poll)
 	})
@@ -112,6 +121,7 @@ func (w *LyricsWindow) Destroy() {
 		w.FlushPosition()
 	}
 	w.native, w.pointerInside, w.nativeHover = nil, false, false
+	w.publishVisibility()
 	stopDesktopLyricsTimer(&w.poll)
 	w.offDisplays()
 	w.offDisplays = nil
@@ -207,17 +217,30 @@ func desktopLyricsPosition(r mygo.Rectangle, displays []mygo.Display) mygo.Recta
 }
 
 func (w *LyricsWindow) Invalidate() {
+	w.publish()
 	if w.native != nil {
 		w.native.Invalidate()
 	}
 }
 
-func (w *LyricsWindow) Visible() bool { return w.native != nil && w.native.IsVisible() }
+func (w *LyricsWindow) Visible() bool {
+	if w.visible == nil {
+		w.visible = ui.NewSignal(w.native != nil && w.native.IsVisible())
+	}
+	return w.visible.Get()
+}
+
+func (w *LyricsWindow) publishVisibility() {
+	if w.visible != nil {
+		w.visible.Set(w.native != nil && w.native.IsVisible())
+	}
+}
 
 func (w *LyricsWindow) Hide() {
 	if w.Visible() {
 		w.FlushPosition()
 		w.native.Hide()
+		w.publishVisibility()
 	}
 }
 
@@ -236,6 +259,7 @@ func (w *LyricsWindow) Toggle() {
 		w.updateInput()
 	}
 	w.native.ShowInactive()
+	w.publishVisibility()
 	if runtime.GOOS == "linux" {
 		// X11 window managers can discard the old state when the panel is
 		// unmapped. Request keep-above again with the window now mapped.
@@ -255,6 +279,19 @@ func (w *LyricsWindow) ToggleLock() {
 		w.trackPointer()
 	}
 	w.Invalidate()
+}
+
+func (w *LyricsWindow) View() pluginapi.DesktopLyricsState {
+	if w.view == nil {
+		w.view = ui.NewSignal(w.State())
+	}
+	return w.view.Get()
+}
+
+func (w *LyricsWindow) publish() {
+	if w.view != nil {
+		w.view.Set(w.State())
+	}
 }
 
 func (w *LyricsWindow) State() pluginapi.DesktopLyricsState {

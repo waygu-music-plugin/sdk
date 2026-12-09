@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 type WindowID string
@@ -26,7 +25,7 @@ const (
 // Window is a complete native window supplied by a plugin.
 type Window struct {
 	Options mygo.WindowOptions
-	Root    func(*ui.Context)
+	Root    func()
 	// Mount connects a separately managed window to its controller.
 	// The returned function releases subscriptions before the window closes.
 	Mount   func(*mygo.Window) func()

@@ -22,7 +22,9 @@ type Host struct {
 	Menus                 map[pluginapi.MenuID]func() *mygo.Menu
 	Lifecycle             pluginapi.Lifecycle
 	Desktop               pluginapi.DesktopSettings
+	desktopView           *ui.Signal[pluginapi.DesktopSettings]
 	Lyrics                pluginapi.DesktopLyricsState
+	lyricsView            *ui.Signal[pluginapi.DesktopLyricsState]
 	History               []string
 	QuickPanel            *pluginapi.MenuBarPanel
 	Save                  func()
@@ -100,8 +102,22 @@ func (*Host) Casting() pluginapi.CastingState                           { return
 func (*Host) DecoderStatus() pluginapi.DecoderStatus                    { return pluginapi.DecoderStatus{} }
 func (h *Host) DesktopSettings() pluginapi.DesktopSettings              { return h.Desktop }
 
+func (h *Host) DesktopSettingsView() pluginapi.DesktopSettings {
+	if h.desktopView == nil {
+		h.desktopView = ui.NewSignal(h.Desktop)
+	}
+	return h.desktopView.Get()
+}
+
+func (h *Host) publishDesktopSettings() {
+	if h.desktopView != nil {
+		h.desktopView.Set(h.Desktop)
+	}
+}
+
 func (h *Host) ApplyDesktopPreferences(preferences pluginapi.DesktopPreferences) {
 	h.Desktop.Preferences = preferences
+	h.publishDesktopSettings()
 	h.save()
 }
 
@@ -127,14 +143,38 @@ func (h *Host) RememberGlobalSearch(query string) {
 func (h *Host) DesktopLyricsState() pluginapi.DesktopLyricsState { return h.Lyrics }
 func (*Host) DesktopLyricsVisible() bool                         { return false }
 func (h *Host) DesktopLyricsLocked() bool                        { return h.Lyrics.Locked }
-func (h *Host) ToggleDesktopLyricsLock()                         { h.Lyrics.Locked = !h.Lyrics.Locked }
+func (h *Host) DesktopLyricsView() pluginapi.DesktopLyricsState {
+	if h.lyricsView == nil {
+		h.lyricsView = ui.NewSignal(h.Lyrics)
+	}
+	return h.lyricsView.Get()
+}
+func (h *Host) SetLyricsState(state pluginapi.DesktopLyricsState) {
+	h.Lyrics = state
+	if h.lyricsView != nil {
+		h.lyricsView.Set(state)
+	}
+}
+func (h *Host) ToggleDesktopLyricsLock() {
+	state := h.Lyrics
+	state.Locked = !state.Locked
+	h.SetLyricsState(state)
+}
 func (h *Host) SetDesktopLyricsStyle(translation bool, size float32, color int) {
-	h.Lyrics.ShowTranslation, h.Lyrics.FontSize, h.Lyrics.Color = translation, size, color
+	state := h.Lyrics
+	state.ShowTranslation, state.FontSize, state.Color = translation, size, color
+	h.SetLyricsState(state)
 }
 
-func (h *Host) SetUpdateChecks(enabled bool)    { h.Desktop.UpdateChecks = enabled }
-func (h *Host) SetUpdateDownloads(enabled bool) { h.Desktop.UpdateDownloads = enabled }
-func (h *Host) CheckForUpdates()                { h.UpdateChecksRequested++ }
+func (h *Host) SetUpdateChecks(enabled bool) {
+	h.Desktop.UpdateChecks = enabled
+	h.publishDesktopSettings()
+}
+func (h *Host) SetUpdateDownloads(enabled bool) {
+	h.Desktop.UpdateDownloads = enabled
+	h.publishDesktopSettings()
+}
+func (h *Host) CheckForUpdates() { h.UpdateChecksRequested++ }
 
 func (h *Host) save() {
 	if h.Save != nil {

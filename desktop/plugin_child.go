@@ -15,6 +15,7 @@ import (
 	"github.com/waygu-music-plugin/sdk/bridge"
 	"github.com/waygu-music-plugin/sdk/platformrpc"
 	"github.com/waygu-music-plugin/sdk/pluginapi"
+	"github.com/waygu-music-plugin/sdk/pluginapi/artwork"
 	"github.com/waygu-music-plugin/sdk/pluginapi/network"
 	"github.com/waygu-music-plugin/sdk/pluginapi/storage"
 	"github.com/waygu-music-plugin/sdk/protocol"
@@ -48,6 +49,7 @@ type pluginChild struct {
 	cancel          context.CancelFunc
 	quitting        bool
 	active          bool
+	viewActive      *ui.Signal[bool]
 	tray            bool
 	connection      string
 	mediaRenewal    bool
@@ -179,16 +181,23 @@ func (p *pluginChild) Prepare(in protocol.PluginPrepare, out *bridge.PluginPrepa
 			out.Failure = platformrpc.Failure{Code: "missing-window"}
 			return
 		}
-		p.service.art.SetFetcher(func() func(string) ([]byte, error) {
-			return func(raw string) ([]byte, error) {
+		p.service.art.SetSizedFetcher(func() artwork.FetchArtwork {
+			return func(ctx context.Context, raw string, size int) ([]byte, error) {
+				if size <= 0 {
+					size = network.ArtworkSize(raw, 600)
+				}
+				ctx, cancel := context.WithCancel(ctx)
+				stop := context.AfterFunc(p.ctx, cancel)
+				defer stop()
+				defer cancel()
 				_, ref, scoped := pluginapi.ArtworkOwner(raw)
 				if scoped {
 					raw = ref
 				}
-				if data, handled, err := p.adapter.FetchArtwork(p.ctx, raw, 600); handled || err != nil || scoped {
+				if data, handled, err := p.adapter.FetchArtwork(ctx, raw, size); handled || err != nil || scoped {
 					return data, err
 				}
-				return network.FetchContext(p.ctx, raw)
+				return network.FetchContext(ctx, raw)
 			}
 		}, nil)
 		ApplyAppearance(in.Appearance)
@@ -200,7 +209,9 @@ func (p *pluginChild) Prepare(in protocol.PluginPrepare, out *bridge.PluginPrepa
 		}
 		mygo.App.SetWindowStateStore(pluginWindowStateStore{dir: p.stateDir, entry: p.entry.ID, keys: keys})
 		p.windowIcon = in.WindowIcon
+		p.viewActive = ui.NewSignal(false)
 		p.main = p.window(pluginapi.MainWindow, true)
+		artwork.TrackDisplayScale(p.main, &p.service.artworkScale)
 		reportVisibility := func() {
 			if p.active && runtime.GOOS == "darwin" {
 				p.service.send(bridge.PluginHostCall{Action: "window-visibility", Flag: p.main.IsVisible() || p.main.IsMinimized()})
@@ -257,6 +268,7 @@ func (p *pluginChild) Window(in bridge.PluginAction, out *bridge.PluginActionRep
 				if p.life.Ready != nil {
 					p.life.Ready(pluginapi.Activation{Context: p.ctx, Main: p.main, ColdStart: true})
 				}
+				p.viewActive.Set(true)
 				p.installMenu()
 				go p.watchPlayback()
 			}
@@ -307,18 +319,17 @@ func (p *pluginChild) windowOptions(id pluginapi.WindowID, hidden bool) mygo.Win
 	if id == pluginapi.MainWindow {
 		options.Title = p.entry.Name
 	}
-	options.Content = ui.View(func(c *ui.Context) {
-		// Native backends can draw a hidden window during Prepare.
-		// Views may require services initialized by Activate.
-		if p.active {
+	options.Content = ui.View(func() {
+		// Prepare can lay out a hidden window before the plugin has activated.
+		ui.Show(p.viewActive, func() {
 			if id == pluginapi.MainWindow {
-				c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyP, func() { p.service.action("manage") })
+				ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyP, func() { p.service.action("manage") })
 				if p.windows[pluginapi.DesktopLyricsWindow].Root != nil {
-					c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyL, p.service.ToggleDesktopLyricsLock)
+					ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyL, p.service.ToggleDesktopLyricsLock)
 				}
 			}
-			entry.Root(c)
-		}
+			entry.Root()
+		})
 	})
 	return options
 }

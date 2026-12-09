@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/waygu-music-plugin/sdk/pluginapi"
 	"github.com/waygu-music-plugin/sdk/pluginapi/lyrics"
 )
@@ -12,6 +13,7 @@ import (
 // Player records the playback state and commands used by plugin views.
 // Transport, decoding, and refill scheduling belong to the host's own tests.
 type Player struct {
+	revision     *ui.Signal[uint64]
 	queue        []pluginapi.Track
 	order        []int
 	at           int
@@ -32,35 +34,52 @@ var (
 	_ pluginapi.PlayerPort       = (*Player)(nil)
 )
 
+func (p *Player) read() {
+	if p.revision == nil {
+		p.revision = ui.NewSignal(uint64(0))
+	}
+	p.revision.Get()
+}
+
+func (p *Player) publish() {
+	if p.revision != nil {
+		p.revision.Set(p.revision.Peek() + 1)
+	}
+}
+
 func (p *Player) Current() *pluginapi.Track {
+	p.read()
 	if len(p.order) == 0 {
 		return nil
 	}
 	return &p.queue[p.order[p.at]]
 }
 
-func (p *Player) Playing() bool                 { return p.playing }
+func (p *Player) Playing() bool                 { p.read(); return p.playing }
 func (*Player) Loading() bool                   { return false }
 func (p *Player) Ready() bool                   { return p.Current() != nil }
 func (*Player) Err() string                     { return "" }
-func (p *Player) Position() time.Duration       { return p.position }
+func (p *Player) Position() time.Duration       { p.read(); return p.position }
 func (*Player) Downloaded() (float64, bool)     { return 0, false }
-func (p *Player) Queue() []pluginapi.Track      { return p.queue }
-func (p *Player) PlayOrder() ([]int, int)       { return p.order, p.at }
-func (p *Player) Shuffle() bool                 { return p.shuffle }
-func (p *Player) SetShuffle(on bool)            { p.shuffle = on }
+func (p *Player) Queue() []pluginapi.Track      { p.read(); return p.queue }
+func (p *Player) PlayOrder() ([]int, int)       { p.read(); return p.order, p.at }
+func (p *Player) Shuffle() bool                 { p.read(); return p.shuffle }
+func (p *Player) SetShuffle(on bool)            { defer p.publish(); p.shuffle = on }
 func (p *Player) ToggleShuffle()                { p.SetShuffle(!p.shuffle) }
-func (p *Player) Repeat() pluginapi.RepeatMode  { return p.repeat }
-func (p *Player) CycleRepeat()                  { p.repeat = (p.repeat + 1) % 3 }
-func (p *Player) Radio() string                 { return p.radio }
-func (p *Player) Stream() *pluginapi.Stream     { return p.stream }
-func (p *Player) SetStream(s *pluginapi.Stream) { p.stream = s }
+func (p *Player) Repeat() pluginapi.RepeatMode  { p.read(); return p.repeat }
+func (p *Player) CycleRepeat()                  { defer p.publish(); p.repeat = (p.repeat + 1) % 3 }
+func (p *Player) Radio() string                 { p.read(); return p.radio }
+func (p *Player) Stream() *pluginapi.Stream     { p.read(); return p.stream }
+func (p *Player) SetStream(s *pluginapi.Stream) { defer p.publish(); p.stream = s }
 func (*Player) Levels() ([pluginapi.SpectrumBands]float32, bool) {
 	return [pluginapi.SpectrumBands]float32{}, false
 }
 
-func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lines, p.lyricsLoaded }
-func (p *Player) SetLyrics(lines []lyrics.Line) { p.lines, p.lyricsLoaded = lines, true }
+func (p *Player) Lyrics() ([]lyrics.Line, bool) { p.read(); return p.lines, p.lyricsLoaded }
+func (p *Player) SetLyrics(lines []lyrics.Line) {
+	defer p.publish()
+	p.lines, p.lyricsLoaded = lines, true
+}
 
 func (p *Player) Duration() time.Duration {
 	if track := p.Current(); track != nil {
@@ -69,19 +88,22 @@ func (p *Player) Duration() time.Duration {
 	return 0
 }
 
-func (p *Player) Seek(pos time.Duration) { p.position = pos }
+func (p *Player) Seek(pos time.Duration) { defer p.publish(); p.position = pos }
 
 func (p *Player) Hold(pos time.Duration) {
+	defer p.publish()
 	p.position, p.playing = pos, true
 }
 
 func (p *Player) TogglePlay() {
+	defer p.publish()
 	if p.Current() != nil {
 		p.playing = !p.playing
 	}
 }
 
 func (p *Player) jump(at int) {
+	defer p.publish()
 	p.at, p.position, p.playing = at, 0, true
 }
 
@@ -104,10 +126,11 @@ func (p *Player) Jump(i int) {
 }
 
 func (p *Player) Reset() {
+	defer p.publish()
 	if p.cancelFeed != nil {
 		p.cancelFeed()
 	}
-	*p = Player{}
+	*p = Player{revision: p.revision}
 }
 
 func (p *Player) Cue(tracks []pluginapi.Track) {
@@ -116,6 +139,7 @@ func (p *Player) Cue(tracks []pluginapi.Track) {
 }
 
 func (p *Player) Restore(s pluginapi.PlaybackSession) {
+	defer p.publish()
 	p.Reset()
 	p.queue, p.order = slices.Clone(s.Queue), slices.Clone(s.Order)
 	p.at, p.position = s.At, time.Duration(s.Position)*time.Millisecond
@@ -123,6 +147,7 @@ func (p *Player) Restore(s pluginapi.PlaybackSession) {
 }
 
 func (p *Player) AppendQueue(tracks []pluginapi.Track) {
+	defer p.publish()
 	for i := range tracks {
 		p.order = append(p.order, len(p.queue)+i)
 	}
@@ -157,10 +182,12 @@ func (p *Player) RadioFrom(name string, tracks []pluginapi.Track, feed pluginapi
 }
 
 func (p *Player) AttachRadio(name string, feed pluginapi.QueueFeed) {
+	defer p.publish()
 	p.radio, p.feed = name, feed
 }
 
 func (p *Player) EndRadio() {
+	defer p.publish()
 	if p.radio == "" {
 		return
 	}

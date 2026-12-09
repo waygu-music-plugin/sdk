@@ -80,8 +80,28 @@ func (p *pluginChild) applySnapshot(snapshot bridge.PluginSnapshot) bool {
 			return
 		}
 		p.service.noteDesktopTasks(snapshot)
+		prev := p.service.state
 		p.service.state = snapshot
+		if prev.Radio != snapshot.Radio || prev.LyricsLoaded != snapshot.LyricsLoaded ||
+			!reflect.DeepEqual(prev.Lyrics, snapshot.Lyrics) || !reflect.DeepEqual(prev.Stream, snapshot.Stream) {
+			p.service.mediaView.Update(func(v uint64) uint64 { return v + 1 })
+		}
+		p.service.queueView.Set(queueViewFromSnapshot(snapshot))
+		if !snapshot.Playing {
+			p.service.pausedPosition.Set(snapshot.Position)
+		}
+		if !reflect.DeepEqual(p.service.trackView.Peek(), snapshot.Current) {
+			p.service.trackView.Set(snapshot.Current)
+		}
+		p.service.playingView.Set(snapshot.Playing)
+		p.service.statusView.Set(playbackViewFromSnapshot(snapshot))
+		p.service.volumeView.Set(snapshot.Volume)
 		p.service.updated = time.Now()
+		p.service.positionRevision.Set(snapshot.PositionRevision)
+		p.service.desktopView.Set(snapshot.Desktop)
+		p.service.eqView.Set(snapshot.EQAvailable)
+		p.service.decoderView.Set(snapshot.Decoder)
+		p.service.castingView.Set(snapshot.Casting)
 		if p.life.PlaybackChanged != nil {
 			p.life.PlaybackChanged()
 		}

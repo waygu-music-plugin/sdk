@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"github.com/waygu-music-plugin/sdk/pluginapi/eq"
@@ -46,6 +47,27 @@ type PlaybackControls interface {
 	EndRadio()
 }
 
+// WatchPlaybackPosition reschedules a view's playback timer on seeks, play
+// and pause, or position changes while paused.
+func WatchPlaybackPosition(p PlaybackControls, update func()) {
+	type clockState struct {
+		revision uint64
+		position time.Duration
+		playing  bool
+	}
+	clock, hasClock := p.(interface{ PositionRevision() uint64 })
+	ui.Watch(func() clockState {
+		state := clockState{playing: p.Playing()}
+		if hasClock {
+			state.revision = clock.PositionRevision()
+		}
+		if !state.playing || !hasClock {
+			state.position = p.Position()
+		}
+		return state
+	}, func(clockState, clockState) { update() })
+}
+
 // PlaybackLoadingText describes preparation if the host provides more detail.
 func PlaybackLoadingText(p PlaybackControls) string {
 	if detail, ok := p.(interface{ LoadingText() string }); ok {
@@ -58,8 +80,26 @@ func PlaybackLoadingText(p PlaybackControls) string {
 type DecodedArtwork interface {
 	Bitmap() *ui.Bitmap
 	Blurred() *ui.Bitmap
-	Tint() ui.Color
+	Tint() mygostyle.Color
 	Failed() bool
+}
+
+// DecodedArtworkView follows one mounted cover and its backdrop.
+func DecodedArtworkView(host DesktopPlaybackServices, url string, size int, blurred bool, anchors ...ui.Element) func() DecodedArtwork {
+	if len(anchors) != 0 {
+		if reactive, ok := host.(interface {
+			DecodedArtworkInView(string, int, bool, ui.Element) func() DecodedArtwork
+		}); ok {
+			return reactive.DecodedArtworkInView(url, size, blurred, anchors[0])
+		}
+	}
+	if reactive, ok := host.(interface {
+		DecodedArtworkView(string, int, bool) func() DecodedArtwork
+	}); ok {
+		return reactive.DecodedArtworkView(url, size, blurred)
+	}
+	art := host.DecodedArtwork(url, size, blurred)
+	return func() DecodedArtwork { return art }
 }
 
 type Presentation struct {
@@ -75,6 +115,14 @@ type DesktopLyricsState struct {
 	FontFamily                             string
 }
 
+// DesktopLyricsView follows the overlay settings and pointer state.
+func DesktopLyricsView(host DesktopPlaybackServices) func() DesktopLyricsState {
+	if reactive, ok := host.(interface{ DesktopLyricsView() DesktopLyricsState }); ok {
+		return reactive.DesktopLyricsView
+	}
+	return host.DesktopLyricsState
+}
+
 type CastingDevice struct {
 	ID, Name string
 }
@@ -84,6 +132,14 @@ type CastingState struct {
 	Devices                      []CastingDevice
 	Active                       *CastingDevice
 	ScanTask, OutputTask         DesktopTask
+}
+
+// CastingView reads output and device discovery changes in a mounted control.
+func CastingView(host DesktopPlaybackServices) func() CastingState {
+	if reactive, ok := host.(interface{ CastingView() CastingState }); ok {
+		return reactive.CastingView
+	}
+	return host.Casting
 }
 
 // DesktopPlaybackServices connects playback to a plugin's window.

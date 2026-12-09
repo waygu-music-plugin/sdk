@@ -73,6 +73,7 @@ type PluginSnapshot struct {
 	Repeat             pluginapi.RepeatMode
 	Radio, Error       string
 	Position, Duration time.Duration
+	PositionRevision   uint64
 	Downloaded         float64
 	DownloadKnown      bool
 	Lyrics             []lyrics.Line

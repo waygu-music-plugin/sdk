@@ -17,7 +17,7 @@ func (s *pluginClientServices) noteDesktopTasks(snapshot bridge.PluginSnapshot) 
 	for i, task := range taskResults(snapshot) {
 		if task.ID != 0 && task != previous[i] {
 			if message := bridge.TaskMessage(task); message != "" {
-				s.toast = message
+				s.Toast(message)
 			}
 		}
 	}

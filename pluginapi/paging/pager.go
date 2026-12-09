@@ -42,6 +42,7 @@ type Pager[T any] struct {
 	limit       int
 	waitMu      sync.Mutex
 	waiters     map[int][]func(bool)
+	view        *pagerView
 }
 
 // New constructs a pager. post is called by worker completions on the owner
@@ -143,6 +144,7 @@ func (p *Pager[T]) load(pg int) {
 			if scopeGen != p.scopeGen {
 				return
 			}
+			defer p.loadVisible()
 			p.inflight--
 			if ctx.Err() != nil {
 				if gen == p.gen && pg < len(p.state) && p.state[pg] == pageLoading {
@@ -188,6 +190,9 @@ func (p *Pager[T]) Land(pg int, items []T, total int) {
 		p.total = total
 		p.items = make([]T, total)
 		p.state = make([]pageState, p.pages())
+		defer p.changedAll()
+	} else {
+		defer p.changed(pg)
 	}
 	if pg >= len(p.state) {
 		p.wake(pg, false)
@@ -262,6 +267,7 @@ func (p *Pager[T]) fail(pg int, err error) {
 	}
 	p.wake(pg, false)
 	p.progress()
+	p.changed(pg)
 }
 
 // FailedAt reports whether the page containing item i failed.
@@ -286,6 +292,8 @@ func (p *Pager[T]) Retry() {
 		}
 	}
 	p.err = nil
+	p.changedAll()
+	p.loadVisible()
 }
 
 // Reload invalidates every page while keeping the known total and list
@@ -303,6 +311,8 @@ func (p *Pager[T]) Reload() {
 	p.waitMu.Lock()
 	p.waiters = nil
 	p.waitMu.Unlock()
+	p.changedAll()
+	p.loadVisible()
 }
 
 // IndexOf finds the first loaded item matching fn without starting requests.
@@ -338,6 +348,8 @@ func (p *Pager[T]) RemoveAt(i int) {
 	p.waitMu.Lock()
 	p.waiters = nil
 	p.waitMu.Unlock()
+	p.changedAll()
+	p.loadVisible()
 }
 
 // Around returns the contiguous loaded run containing i, the item's offset,

@@ -127,7 +127,8 @@ func WireSnapshot(s PluginSnapshot) protocol.PluginSnapshot {
 	out := protocol.PluginSnapshot{
 		Queue: mapWireValues(s.Queue, wireTrack), Order: mapWireValues(s.Order, wireInt),
 		QueueRevision: s.QueueRevision, Attempt: s.Attempt, UnchangedQueue: s.UnchangedQueue,
-		At: int64(s.At), Playing: s.Playing, Loading: s.Loading, Ready: s.Ready, Shuffle: s.Shuffle,
+		PositionRevision: s.PositionRevision,
+		At:               int64(s.At), Playing: s.Playing, Loading: s.Loading, Ready: s.Ready, Shuffle: s.Shuffle,
 		Repeat: protocol.RepeatMode(s.Repeat), Radio: s.Radio, Error: s.Error, Position: s.Position, Duration: s.Duration,
 		Downloaded: s.Downloaded, DownloadKnown: s.DownloadKnown, LyricsLoaded: s.LyricsLoaded,
 		Levels: s.Levels, LevelsLive: s.LevelsLive, Stream: wireSource(s.Stream), Volume: s.Volume,
@@ -175,7 +176,8 @@ func LocalSnapshot(s protocol.PluginSnapshot) PluginSnapshot {
 	out := PluginSnapshot{
 		Queue: mapWireValues(s.Queue, localTrack), Order: mapWireValues(s.Order, localInt),
 		QueueRevision: s.QueueRevision, Attempt: s.Attempt, UnchangedQueue: s.UnchangedQueue,
-		At: int(s.At), Playing: s.Playing, Loading: s.Loading, Ready: s.Ready, Shuffle: s.Shuffle,
+		PositionRevision: s.PositionRevision,
+		At:               int(s.At), Playing: s.Playing, Loading: s.Loading, Ready: s.Ready, Shuffle: s.Shuffle,
 		Repeat: pluginapi.RepeatMode(s.Repeat), Radio: s.Radio, Error: s.Error, Position: s.Position, Duration: s.Duration,
 		Downloaded: s.Downloaded, DownloadKnown: s.DownloadKnown, LyricsLoaded: s.LyricsLoaded,
 		Levels: s.Levels, LevelsLive: s.LevelsLive, Stream: localSource(s.Stream), Volume: s.Volume,

@@ -53,11 +53,11 @@ func CheckScrubSeeksOnRelease(t *testing.T, h *Host) {
 	y := bar.Y + bar.H/2
 	at := func(f float32) float32 { return bar.X + bar.W*f }
 
-	tt.Press(at(0.25), y)
+	tt.Press(ui.Point{X: at(0.25), Y: y}, 0)
 	tt.Frame()
-	tt.Move(at(0.6), y-40) // off the bar, above it
+	tt.MoveTo(ui.Point{X: at(0.6), Y: y - 40}) // off the bar, above it
 	tt.Frame()
-	tt.Move(at(1)+30, y+30) // past its end, below it
+	tt.MoveTo(ui.Point{X: at(1) + 30, Y: y + 30}) // past its end, below it
 	tt.Frame()
 	if pos := h.Engine.Position(); pos > 10*time.Second {
 		t.Fatalf("seeked to %v while dragging", pos)
@@ -65,9 +65,9 @@ func CheckScrubSeeksOnRelease(t *testing.T, h *Host) {
 	if h.Engine.Current().ID != 7 {
 		t.Fatal("went to the next song while dragging")
 	}
-	tt.Move(at(0.6), y-40)
+	tt.MoveTo(ui.Point{X: at(0.6), Y: y - 40})
 	tt.Frame()
-	tt.Release(at(0.6), y-40)
+	tt.Release(ui.Point{X: at(0.6), Y: y - 40})
 	tt.Frame()
 	tt.Frame()
 	if pos := h.Engine.Position(); pos < 110*time.Second || pos > 130*time.Second {
@@ -79,7 +79,7 @@ func CheckDesktopLyricsToolbar(t *testing.T, h *Host) {
 	t.Helper()
 	h.Lyrics = pluginapi.DesktopLyricsState{PointerInside: true, FontSize: 30}
 	window := h.Windows[pluginapi.DesktopLyricsWindow]
-	tt := ui.NewTester(window.Root, window.Options.Width, window.Options.Height)
+	tt := ui.NewTester(window.Root, float32(window.Options.Width), float32(window.Options.Height))
 	tt.Frame()
 	plus, ok := tt.Find("增大字号")
 	if !ok {
@@ -95,13 +95,15 @@ func CheckDesktopLyricsToolbar(t *testing.T, h *Host) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	tt.ClickAt(plus.X+plus.W/2, plus.Y+plus.H/2)
+	tt.ClickAt(ui.Point{X: plus.X + plus.W/2, Y: plus.Y + plus.H/2})
 	if !h.Lyrics.Locked || h.Lyrics.FontSize != 32 {
 		t.Fatal("the old toolbar location accepted input while the lyrics were locked")
 	}
-	h.Lyrics.Locked, h.Lyrics.PointerInside = false, false
+	state := h.Lyrics
+	state.Locked, state.PointerInside = false, false
+	h.SetLyricsState(state)
 	tt.Frame()
-	tt.ClickAt(plus.X+plus.W/2, plus.Y+plus.H/2)
+	tt.ClickAt(ui.Point{X: plus.X + plus.W/2, Y: plus.Y + plus.H/2})
 	if h.Lyrics.FontSize != 32 {
 		t.Fatal("the toolbar accepted input outside of the lyrics window")
 	}

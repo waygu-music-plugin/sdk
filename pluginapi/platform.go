@@ -71,3 +71,28 @@ type Services interface {
 	RememberGlobalSearch(string)
 	ClearSearchHistory()
 }
+
+// ArtworkTrimmer is an optional host capability for plugins with large
+// artwork views. It drops the caller's list artwork while keeping player art.
+type ArtworkTrimmer interface {
+	TrimArtwork()
+}
+
+// ArtworkView loads a cover during mount and returns its reactive bitmap.
+// Hosts without a reactive cache can supply artwork already available at mount.
+func ArtworkView(service Services, url string, size int, anchors ...ui.Element) func() *ui.Bitmap {
+	if len(anchors) != 0 {
+		if host, ok := service.(interface {
+			ArtworkInView(string, int, ui.Element) func() *ui.Bitmap
+		}); ok {
+			return host.ArtworkInView(url, size, anchors[0])
+		}
+	}
+	if host, ok := service.(interface {
+		ArtworkView(string, int) func() *ui.Bitmap
+	}); ok {
+		return host.ArtworkView(url, size)
+	}
+	bitmap, _ := service.Artwork(url, size)
+	return func() *ui.Bitmap { return bitmap }
+}

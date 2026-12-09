@@ -66,6 +66,23 @@ func (s DecoderStatus) LatestTask() DesktopTask {
 	return s.DownloadTask
 }
 
+// DesktopSettingsView reads the settings through the host's reactive state
+// when available. Pass this reader into bindings that render host preferences.
+func DesktopSettingsView(host DesktopServices) func() DesktopSettings {
+	if reactive, ok := host.(interface{ DesktopSettingsView() DesktopSettings }); ok {
+		return reactive.DesktopSettingsView
+	}
+	return host.DesktopSettings
+}
+
+// DecoderStatusView reads decoder installation and device changes while mounted.
+func DecoderStatusView(host DesktopServices) func() DecoderStatus {
+	if reactive, ok := host.(interface{ DecoderStatusView() DecoderStatus }); ok {
+		return reactive.DecoderStatusView
+	}
+	return host.DecoderStatus
+}
+
 // DesktopServices reads and applies settings without drawing any controls.
 type DesktopServices interface {
 	DesktopSettings() DesktopSettings

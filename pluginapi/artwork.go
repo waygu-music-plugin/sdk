@@ -7,12 +7,20 @@ import (
 
 const artworkScheme = "artwork://"
 
+// ArtworkPrefix returns the prefix of cache keys owned by an instance.
+func ArtworkPrefix(instance ID) string {
+	if instance == "" {
+		return ""
+	}
+	return artworkScheme + url.PathEscape(string(instance)) + "/"
+}
+
 // ArtworkURL gives an opaque provider reference an instance-specific cache key.
 func ArtworkURL(instance ID, ref string) string {
 	if instance == "" || ref == "" {
 		return ref
 	}
-	return artworkScheme + url.PathEscape(string(instance)) + "/" + url.PathEscape(ref)
+	return ArtworkPrefix(instance) + url.PathEscape(ref)
 }
 
 // ArtworkOwner resolves a scoped reference; the outer query holds display options.
