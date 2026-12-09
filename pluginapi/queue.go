@@ -31,7 +31,7 @@ func PlayPagedList(player PlayerPort, pages *paging.Pager[Track], index int) {
 	if len(items) == 0 {
 		return
 	}
-	player.PlayList(slices.Clone(items), at, func(ctx context.Context, cursor QueueFeedCursor, done func([]Track, error)) {
+	player.PlayList(items, at, func(ctx context.Context, cursor QueueFeedCursor, done func([]Track, error)) {
 		size := pages.PageSize()
 		if start >= pages.Len() || cursor.Page > uint64((pages.Len()-start-1)/size) {
 			done(nil, nil)

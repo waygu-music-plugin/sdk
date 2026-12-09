@@ -93,3 +93,22 @@ func TestPagerReloadKeepsLayout(t *testing.T) {
 		t.Fatal("reload retained stale page items")
 	}
 }
+
+// Queue snapshots remain usable when their original pages are invalidated.
+func TestAroundOwnsItsRows(t *testing.T) {
+	p := New[int](2, 0, nil, nil)
+	p.Land(0, []int{1, 2}, 60000)
+	p.Land(1, []int{3, 4}, 60000)
+	items, at, end := p.Around(2)
+	if len(items) != 4 || at != 2 || end != 4 {
+		t.Fatalf("around = %v, %d, %d", items, at, end)
+	}
+	items[0] = 9
+	if got := p.Peek(0); got == nil || *got != 1 {
+		t.Fatalf("queue write changed the view: %v", got)
+	}
+	p.Reload()
+	if p.Peek(0) != nil || items[2] != 3 {
+		t.Fatalf("reload changed the snapshot: %v", items)
+	}
+}

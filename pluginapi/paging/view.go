@@ -1,6 +1,15 @@
 package paging
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	pageIdleTime  = 8 * time.Second
+	retainedPages = 12
+)
 
 // ViewStatus is the information needed to choose a loading, empty or
 // populated view. Total is negative until the first response arrives.
@@ -10,8 +19,9 @@ type ViewStatus struct {
 }
 
 type pagerView struct {
-	status *ui.Signal[ViewStatus]
-	pages  map[int]*pageView
+	status     *ui.Signal[ViewStatus]
+	pages      map[int]*pageView
+	trimCancel func()
 }
 
 type pageView struct {
@@ -41,17 +51,26 @@ func (p *Pager[T]) ViewStatus() ViewStatus { return p.ensureView().status.Get() 
 // the row being built goes. Use Peek to read the item once that page lands.
 func (p *Pager[T]) WatchPage(i int) func() uint64 {
 	page := i / p.size
-	pages := p.ensureView().pages
+	view := p.ensureView()
+	pages := view.pages
 	v := pages[page]
 	if v == nil {
 		v = &pageView{revision: ui.NewSignal(uint64(0))}
 		pages[page] = v
 	}
 	v.users++
+	window := ui.Current()
 	ui.OnCleanup(func() {
 		v.users--
 		if v.users == 0 {
 			delete(pages, page)
+			if view.trimCancel != nil {
+				view.trimCancel()
+			}
+			view.trimCancel = window.After(pageIdleTime, func() {
+				view.trimCancel = nil
+				p.trimPages(true)
+			})
 		}
 	})
 	p.want(page)
@@ -85,4 +104,29 @@ func (p *Pager[T]) loadVisible() {
 			p.load(page)
 		}
 	}
+}
+
+// trimPages drops references to unused page data and keeps the same list geometry.
+// The first page keeps quick reopen working, and mounted rows and read-ahead
+// keep their data throughout scrolling.
+func (p *Pager[T]) trimPages(idle bool) {
+	if p.view == nil || p.all != nil || (!idle && len(p.items) <= retainedPages) {
+		return
+	}
+	for pg := range p.items {
+		if pg == 0 || p.nearView(pg) {
+			continue
+		}
+		delete(p.items, pg)
+		p.state[pg] = pageNone
+	}
+}
+
+func (p *Pager[T]) nearView(pg int) bool {
+	for visible := range p.view.pages {
+		if pg >= visible-2 && pg <= visible+max(2, p.ahead) {
+			return true
+		}
+	}
+	return false
 }

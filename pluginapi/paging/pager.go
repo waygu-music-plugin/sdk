@@ -31,7 +31,7 @@ type Pager[T any] struct {
 	scopeGen    int
 	post        func(func())
 	total       int
-	items       []T
+	items       map[int][]T
 	state       []pageState
 	err         error
 	gen         int
@@ -119,7 +119,7 @@ func (p *Pager[T]) At(i int) *T {
 	if p.total < 0 || p.state[i/p.size] != pageHave {
 		return nil
 	}
-	return &p.items[i]
+	return &p.items[i/p.size][i%p.size]
 }
 
 func (p *Pager[T]) want(pg int) {
@@ -188,7 +188,7 @@ func (p *Pager[T]) Land(pg int, items []T, total int) {
 			p.gen++
 		}
 		p.total = total
-		p.items = make([]T, total)
+		p.items = nil
 		p.state = make([]pageState, p.pages())
 		defer p.changedAll()
 	} else {
@@ -198,11 +198,16 @@ func (p *Pager[T]) Land(pg int, items []T, total int) {
 		p.wake(pg, false)
 		return
 	}
-	from := min(pg*p.size, total)
-	n := copy(p.items[from:], items)
+	from := pg * p.size
+	page := make([]T, min(p.size, total-from))
+	n := copy(page, items)
+	if p.items == nil {
+		p.items = make(map[int][]T)
+	}
+	p.items[pg] = page
 	p.state[pg], p.err = pageHave, nil
 	if p.landed != nil {
-		p.landed(from, p.items[from:from+n])
+		p.landed(from, page[:n])
 	}
 	if pg == 0 && p.first != nil {
 		f := p.first
@@ -211,6 +216,7 @@ func (p *Pager[T]) Land(pg int, items []T, total int) {
 	}
 	p.wake(pg, true)
 	p.progress()
+	p.trimPages(false)
 }
 
 // When calls fn once page pg is available, loading it if necessary.
@@ -305,6 +311,7 @@ func (p *Pager[T]) Reload() {
 	}
 	p.gen++
 	p.err = nil
+	p.items = nil
 	for i := range p.state {
 		p.state[i] = pageNone
 	}
@@ -321,9 +328,9 @@ func (p *Pager[T]) IndexOf(fn func(*T) bool) int {
 		if s != pageHave {
 			continue
 		}
-		for i := pg * p.size; i < min((pg+1)*p.size, p.total); i++ {
-			if fn(&p.items[i]) {
-				return i
+		for i := range p.items[pg] {
+			if fn(&p.items[pg][i]) {
+				return pg*p.size + i
 			}
 		}
 	}
@@ -335,12 +342,15 @@ func (p *Pager[T]) RemoveAt(i int) {
 	if i < 0 || i >= p.total {
 		return
 	}
-	copy(p.items[i:], p.items[i+1:])
 	p.total--
-	p.items = p.items[:p.total]
 	p.gen++
 	if n := p.pages(); n < len(p.state) {
 		p.state = p.state[:n]
+	}
+	for pg := range p.items {
+		if pg >= i/p.size {
+			delete(p.items, pg)
+		}
 	}
 	for k := i / p.size; k < len(p.state); k++ {
 		p.state[k] = pageNone
@@ -353,7 +363,7 @@ func (p *Pager[T]) RemoveAt(i int) {
 }
 
 // Around returns the contiguous loaded run containing i, the item's offset,
-// and the end index of the run.
+// and the end index of the run. The caller owns the returned slice.
 func (p *Pager[T]) Around(i int) (items []T, at, end int) {
 	if p.total < 0 || i < 0 || i >= p.total || p.state[i/p.size] != pageHave {
 		return nil, 0, i
@@ -366,8 +376,16 @@ func (p *Pager[T]) Around(i int) (items []T, at, end int) {
 	for last+1 < p.pages() && p.state[last+1] == pageHave {
 		last++
 	}
-	start, end := first*p.size, min((last+1)*p.size, p.total)
-	return p.items[start:end], i - start, end
+	start := first * p.size
+	end = min((last+1)*p.size, p.total)
+	if first == last {
+		return append([]T(nil), p.items[pg]...), i - start, end
+	}
+	items = make([]T, 0, end-start)
+	for page := first; page <= last; page++ {
+		items = append(items, p.items[page]...)
+	}
+	return items, i - start, end
 }
 
 // Whole invokes fn once all pages are loaded, or false if any page fails.
@@ -435,5 +453,5 @@ func (p *Pager[T]) Peek(i int) *T {
 	if p == nil || i < 0 || p.total < 0 || i >= p.total || i/p.size >= len(p.state) || p.state[i/p.size] != pageHave {
 		return nil
 	}
-	return &p.items[i]
+	return &p.items[i/p.size][i%p.size]
 }
