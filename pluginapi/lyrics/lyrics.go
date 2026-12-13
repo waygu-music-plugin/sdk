@@ -1,6 +1,7 @@
 package lyrics
 
 import (
+	"math"
 	"regexp"
 	"sort"
 	"strconv"
@@ -18,8 +19,8 @@ type Line struct {
 	Text        string
 	Translation string
 	Words       []Word
-	// Timed says the words carry their own times, as NetEase's word-timed
-	// lyrics give them; else they share the line's time evenly.
+	// Timed says the words carry their own times instead of sharing
+	// the line's time evenly.
 	Timed bool
 }
 
@@ -30,10 +31,36 @@ type Word struct {
 	Start, End time.Duration
 }
 
-var lrcTime = regexp.MustCompile(`\[(\d+):(\d+)(?:[.:](\d+))?\]`)
+var (
+	lrcTime     = regexp.MustCompile(`\[(\d+):(\d+)(?:[.:](\d+))?\]`)
+	lrcWordTime = regexp.MustCompile(`<(\d+):(\d+)(?:[.:](\d+))?>`)
+)
 
-// parseLRC reads lyrics in the LRC format, as NetEase serves them: a line
-// may carry several times, and credits come as lines of their own.
+const openWordEnd = -1
+
+func lrcTimestamp(raw string, match []int) (time.Duration, bool) {
+	minutes, minErr := strconv.ParseInt(raw[match[2]:match[3]], 10, 64)
+	seconds, secErr := strconv.ParseInt(raw[match[4]:match[5]], 10, 64)
+	// Leave room to move the same words to a repeated line timestamp.
+	const maxSeconds = math.MaxInt64 / int64(time.Second) / 2
+	if minErr != nil || secErr != nil || minutes > maxSeconds/60 || seconds > maxSeconds-minutes*60 {
+		return 0, false
+	}
+	at := time.Duration(minutes*60+seconds) * time.Second
+	if match[6] >= 0 {
+		fraction := raw[match[6]:min(match[7], match[6]+9)]
+		n, _ := strconv.Atoi(fraction)
+		unit := time.Second
+		for range len(fraction) {
+			unit /= 10
+		}
+		at += time.Duration(n) * unit
+	}
+	return at, true
+}
+
+// parseLRC reads plain and enhanced LRC. Several line timestamps can
+// repeat the same lyric, including its word timings.
 func parseLRC(lrc string) []Line {
 	var out []Line
 	for _, raw := range strings.Split(lrc, "\n") {
@@ -41,25 +68,80 @@ func parseLRC(lrc string) []Line {
 		if len(times) == 0 {
 			continue
 		}
-		text := strings.TrimSpace(raw[times[len(times)-1][1]:])
-		for _, m := range times {
-			min, _ := strconv.Atoi(raw[m[2]:m[3]])
-			sec, _ := strconv.Atoi(raw[m[4]:m[5]])
-			var frac time.Duration
-			if m[6] >= 0 {
-				f := raw[m[6]:m[7]]
-				n, _ := strconv.Atoi(f)
-				frac = time.Duration(n) * time.Second
-				for range len(f) {
-					frac /= 10
+		first, ok := lrcTimestamp(raw, times[0])
+		if !ok {
+			continue
+		}
+		line := parseLRCWords(strings.TrimSpace(raw[times[len(times)-1][1]:]), first)
+		for i, m := range times {
+			at, ok := lrcTimestamp(raw, m)
+			if !ok {
+				continue
+			}
+			l := line
+			l.At = at
+			if l.Timed && i > 0 {
+				delta := at - first
+				l.Words = append([]Word(nil), line.Words...)
+				for i := range l.Words {
+					w := &l.Words[i]
+					w.Start += delta
+					if w.End != openWordEnd {
+						w.End += delta
+					}
 				}
 			}
-			at := time.Duration(min)*time.Minute + time.Duration(sec)*time.Second + frac
-			out = append(out, Line{At: at, Text: text})
+			out = append(out, l)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
 	return out
+}
+
+func parseLRCWords(raw string, at time.Duration) Line {
+	times := lrcWordTime.FindAllStringSubmatchIndex(raw, -1)
+	if len(times) == 0 {
+		return Line{At: at, Text: raw}
+	}
+	var clean strings.Builder
+	var words []Word
+	valid := true
+	add := func(part string, start, end time.Duration) {
+		clean.WriteString(part)
+		if n := len(words); n > 0 {
+			previous := &words[n-1]
+			if strings.TrimSpace(part) == "" {
+				previous.Text += part
+				if previous.End == previous.Start && end > start && previous.Start == start {
+					previous.End = end
+				}
+				return
+			}
+			if previous.Start == start {
+				previous.Text += part
+				previous.End = end
+				return
+			}
+		} else {
+			part = strings.TrimLeftFunc(part, unicode.IsSpace)
+		}
+		if part != "" {
+			words = append(words, Word{Text: part, Start: start, End: end})
+		}
+	}
+	from, start := 0, at
+	for _, m := range times {
+		end, ok := lrcTimestamp(raw, m)
+		valid = valid && ok && end >= start
+		add(raw[from:m[0]], start, end)
+		from, start = m[1], end
+	}
+	add(raw[from:], start, openWordEnd)
+	line := Line{At: at, Text: strings.TrimSpace(clean.String())}
+	if valid && len(words) > 0 {
+		line.Words, line.Timed = words, true
+	}
+	return line
 }
 
 var (
@@ -107,9 +189,8 @@ func parseYRC(yrc string) []Line {
 	return out
 }
 
-// Build makes the lines to show from what NetEase serves: the
-// word-timed lyrics where there are some, else the timed lines, with the
-// translation of each.
+// Build makes the lines to show from YRC or LRC, with the translation
+// of each. Enhanced LRC and YRC supply their own word times.
 func Build(lrc, translation, yrc string) []Line {
 	var lines []Line
 	if yrc != "" {
@@ -122,12 +203,29 @@ func Build(lrc, translation, yrc string) []Line {
 			}
 		}
 		for i := range lines {
-			end := lines[i].At + 6*time.Second
+			l := &lines[i]
+			end := l.At + 6*time.Second
+			if l.Timed {
+				w := &l.Words[len(l.Words)-1]
+				if w.End <= w.Start {
+					// Equal line timestamps may show bilingual lyrics together.
+					// Look past them for the next boundary for this word.
+					next := sort.Search(len(lines), func(j int) bool { return lines[j].At > l.At })
+					if next < len(lines) && lines[next].At > w.Start {
+						end = lines[next].At
+					} else if end <= w.Start {
+						end = w.Start + time.Second
+					}
+					w.End = end
+				}
+				l.End = w.End
+				continue
+			}
 			if i+1 < len(lines) {
 				end = min(end, lines[i+1].At)
 			}
-			lines[i].End = end
-			lines[i].Words = SpreadWords(lines[i].Text, lines[i].At, end)
+			l.End = end
+			l.Words = SpreadWords(l.Text, l.At, end)
 		}
 	}
 	// Translations go to the line nearest their time: word-timed lines

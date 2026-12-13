@@ -1,9 +1,60 @@
 package lyrics
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
+
+// Enhanced LRC used to show inline timestamps instead of highlighting each word at its own time.
+func TestEnhancedLRCWordTiming(t *testing.T) {
+	const ms = time.Millisecond
+	lrc := "[00:10.00]<00:10.250>你<00:10.42> <00:10.42>好<00:11.5>\n" +
+		"[00:12.00]普通歌词\n[00:14]<00:14> <00:14>\n"
+	lines := Build(lrc, "[00:10]Hello", "")
+	if len(lines) != 2 {
+		t.Fatalf("got %d lyric lines, want 2: %+v", len(lines), lines)
+	}
+	got := lines[0]
+	if !got.Timed || got.At != 10000*ms || got.End != 11500*ms || got.Text != "你 好" || got.Translation != "Hello" || lines[1].Timed {
+		t.Fatalf("line metadata: %+v, second line: %+v", got, lines[1])
+	}
+	want := []Word{{"你 ", 10250 * ms, 10420 * ms}, {"好", 10420 * ms, 11500 * ms}}
+	if !slices.Equal(got.Words, want) {
+		t.Errorf("words = %+v, want %+v", got.Words, want)
+	}
+}
+
+// An omitted end marker uses the next later lyric or a fallback at the end of the song.
+func TestEnhancedLRCOpenWordEnd(t *testing.T) {
+	const s = time.Second
+	lines := Build("[00:02][00:10]Hi <00:03>there\n[00:02]你好\n[00:06]普通\n[00:18]下一句", "", "")
+	if len(lines) != 5 {
+		t.Fatalf("got %d lyric lines, want 5: %+v", len(lines), lines)
+	}
+	for _, tc := range []struct {
+		index      int
+		start, end time.Duration
+	}{{0, 2 * s, 6 * s}, {3, 10 * s, 18 * s}} {
+		l := lines[tc.index]
+		want := []Word{{"Hi ", tc.start, tc.start + s}, {"there", tc.start + s, tc.end}}
+		if !l.Timed || l.End != tc.end || !slices.Equal(l.Words, want) {
+			t.Errorf("repeated lyric %d = %+v, want words %+v", tc.index, l, want)
+		}
+	}
+	tail := Build("[00:02]<00:09>尾声", "", "")
+	if len(tail) != 1 || !tail[0].Timed || tail[0].End != 10*s {
+		t.Errorf("word with no later boundary: %+v", tail)
+	}
+}
+
+// Backward word timestamps fall back to readable line timing and keep literal angle bracket text.
+func TestEnhancedLRCInvalidWordOrder(t *testing.T) {
+	lines := Build("[00:05]<00:05.8>Hi <00:05.2><3<00:06>\n", "", "")
+	if len(lines) != 1 || lines[0].Timed || lines[0].Text != "Hi <3" || len(lines[0].Words) == 0 {
+		t.Errorf("invalid word times did not fall back to line timing: %+v", lines)
+	}
+}
 
 func TestParseLRC(t *testing.T) {
 	lines := mergeLyrics("[00:01.000] 作词 : 某人\n[00:30.54]故事的小黄花\n[00:34.165][01:10.1]从出生那年就飘着\n[00:40.00]\n",
